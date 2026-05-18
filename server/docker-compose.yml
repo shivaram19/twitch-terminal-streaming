@@ -1,0 +1,110 @@
+name: stream-server
+
+services:
+  rtmp:
+    image: tiangolo/nginx-rtmp:latest
+    container_name: rtmp-server
+    restart: unless-stopped
+    ports:
+      - "1935:1935"
+      - "8090:8080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - hls-tmp:/tmp/hls
+      - ./www:/var/www/html:ro
+    tmpfs:
+      - /tmp:noexec,nosuid,size=100M
+      - /var/cache/nginx:noexec,nosuid,size=50M
+      - /var/run:noexec,nosuid,size=10M
+    networks:
+      - stream-net
+    # Security hardening
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  auth:
+    image: python:3.11-alpine
+    container_name: auth-server
+    restart: unless-stopped
+    environment:
+      - HMAC_SECRET_FILE=/secrets/hmac_secret.txt
+      - PORT=5001
+      - RATE_LIMIT_WINDOW=60
+      - RATE_LIMIT_MAX=5
+    volumes:
+      - ./auth:/app:ro
+      - ./secrets/hmac_secret.txt:/secrets/hmac_secret.txt:ro
+    working_dir: /app
+    command: ["python", "auth_server.py"]
+    expose:
+      - "5001"
+    networks:
+      - stream-net
+    # Security hardening
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  stream-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+volumes:
+  hls-tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=10G,mode=1777,uid=65534,gid=65534"
+
+secrets:
+  hmac_secret:
+    file: ./secrets/hmac_secret.txt
