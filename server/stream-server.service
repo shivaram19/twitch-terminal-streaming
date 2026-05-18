@@ -1,0 +1,17 @@
+[Unit]
+Description=Streaming Server (nginx-rtmp + auth)
+Documentation=https://github.com/shivaram19/twitch-terminal-streaming
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/stream-server
+ExecStart=/usr/bin/docker compose up -d --build
+ExecStop=/usr/bin/docker compose down
+ExecReload=/usr/bin/docker compose restart
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
