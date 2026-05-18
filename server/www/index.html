@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StreamServer — Live Stream</title>
+    <link href="https://vjs.zencdn.net/8.10.0/video-js.css" rel="stylesheet" />
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --bg: #0a0a0a;
+            --panel: #111;
+            --border: #222;
+            --accent: #00d4aa;
+            --accent-hover: #00b894;
+            --text: #e0e0e0;
+            --muted: #888;
+        }
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            padding: 24px;
+        }
+        header {
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        h1 {
+            color: var(--accent);
+            font-size: 2rem;
+            letter-spacing: -0.5px;
+        }
+        .subtitle {
+            color: var(--muted);
+            margin-top: 6px;
+            font-size: 0.95rem;
+        }
+        .status-badge {
+            display: inline-block;
+            margin-top: 10px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .status-badge.online {
+            background: rgba(0, 212, 170, 0.15);
+            color: var(--accent);
+            border: 1px solid rgba(0, 212, 170, 0.3);
+        }
+        .status-badge.offline {
+            background: rgba(231, 76, 60, 0.15);
+            color: #e74c3c;
+            border: 1px solid rgba(231, 76, 60, 0.3);
+        }
+        .player-container {
+            width: 100%;
+            max-width: 1100px;
+            aspect-ratio: 16 / 9;
+            background: var(--panel);
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+            border: 1px solid var(--border);
+        }
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: center;
+        }
+        input[type="text"] {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 10px 14px;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            min-width: 260px;
+            transition: border-color 0.2s;
+        }
+        input[type="text"]:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+        button {
+            background: var(--accent);
+            color: #000;
+            border: none;
+            padding: 10px 22px;
+            border-radius: 8px;
+            font-weight: 700;
+            cursor: pointer;
+            font-size: 0.95rem;
+            transition: background 0.2s, transform 0.1s;
+        }
+        button:hover {
+            background: var(--accent-hover);
+        }
+        button:active {
+            transform: scale(0.98);
+        }
+        .info-panel {
+            margin-top: 28px;
+            max-width: 700px;
+            width: 100%;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 24px;
+        }
+        .info-panel h2 {
+            color: var(--accent);
+            font-size: 1.05rem;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .info-panel p {
+            margin-bottom: 10px;
+            line-height: 1.6;
+            color: #aaa;
+            font-size: 0.9rem;
+        }
+        .info-panel code {
+            background: #1a1a1a;
+            padding: 3px 8px;
+            border-radius: 5px;
+            font-family: "SF Mono", Monaco, monospace;
+            font-size: 0.82rem;
+            color: var(--accent);
+            word-break: break-all;
+        }
+        .info-panel pre {
+            background: #1a1a1a;
+            padding: 14px;
+            border-radius: 8px;
+            overflow-x: auto;
+            margin-top: 10px;
+            border: 1px solid var(--border);
+        }
+        .info-panel pre code {
+            background: transparent;
+            padding: 0;
+            color: #ccc;
+            font-size: 0.82rem;
+        }
+        .footer {
+            margin-top: 32px;
+            color: #444;
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>StreamServer</h1>
+        <p class="subtitle">Self-Hosted Live Streaming Platform</p>
+        <span id="statusBadge" class="status-badge offline">Offline</span>
+    </header>
+
+    <div class="player-container">
+        <video
+            id="streamPlayer"
+            class="video-js vjs-big-play-centered vjs-theme-city"
+            controls
+            preload="auto"
+            width="100%"
+            height="100%"
+            data-setup='{}'>
+            <p class="vjs-no-js">Enable JavaScript to view this stream.</p>
+        </video>
+    </div>
+
+    <div class="controls">
+        <input type="text" id="streamKey" placeholder="Stream key (e.g., mystream)" value="mystream">
+        <button onclick="loadStream()">Watch Stream</button>
+        <button onclick="checkHealth()">Check Server</button>
+    </div>
+
+    <div class="info-panel">
+        <h2>📡 Stream Here</h2>
+        <p>1. Set your custom endpoint in <code>config/stream.conf</code>:</p>
+        <pre><code>CFG_CUSTOM_URL="rtmp://your-domain.com/live"</code></pre>
+        <p>2. Save your stream key to <code>./twitch_key</code>:</p>
+        <pre><code>echo "mystream" > ./twitch_key</code></pre>
+        <p>3. Start streaming:</p>
+        <pre><code>./bin/twitch-stream --terminal</code></pre>
+        <p>4. Enter the same key above and click <strong>Watch Stream</strong>.</p>
+    </div>
+
+    <div class="footer">
+        Built with nginx-rtmp + ffmpeg + video.js
+    </div>
+
+    <script src="https://vjs.zencdn.net/8.10.0/video.min.js"></script>
+    <script>
+        let player = videojs('streamPlayer');
+        let currentKey = '';
+        let retryTimer = null;
+
+        function getBaseUrl() {
+            const host = window.location.host;
+            const proto = window.location.protocol;
+            return `${proto}//${host}`;
+        }
+
+        function getHlsUrl(key) {
+            return `${getBaseUrl()}/hls/${key}/index.m3u8`;
+        }
+
+        function setStatus(online, text) {
+            const badge = document.getElementById('statusBadge');
+            badge.className = 'status-badge ' + (online ? 'online' : 'offline');
+            badge.textContent = text || (online ? 'Online' : 'Offline');
+        }
+
+        async function checkHealth() {
+            try {
+                const res = await fetch(`${getBaseUrl()}/health`, { cache: 'no-store' });
+                if (res.ok) {
+                    alert('Server is healthy: ' + await res.text());
+                } else {
+                    alert('Server returned: ' + res.status);
+                }
+            } catch (e) {
+                alert('Cannot reach server: ' + e.message);
+            }
+        }
+
+        async function probeStream(key) {
+            try {
+                const res = await fetch(getHlsUrl(key), { method: 'HEAD', cache: 'no-store' });
+                return res.ok;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        async function loadStream() {
+            const key = document.getElementById('streamKey').value.trim();
+            if (!key) {
+                alert('Please enter a stream key.');
+                return;
+            }
+            currentKey = key;
+
+            const url = getHlsUrl(key);
+            player.src({ src: url, type: 'application/x-mpegURL' });
+
+            const isReady = await probeStream(key);
+            if (!isReady) {
+                setStatus(false, 'Waiting for stream...');
+                startRetry(key);
+                return;
+            }
+
+            playStream(key);
+        }
+
+        function playStream(key) {
+            clearTimeout(retryTimer);
+            setStatus(true, 'Live');
+            player.play().catch(() => {
+                setStatus(false, 'Stream unavailable');
+            });
+        }
+
+        function startRetry(key) {
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(async () => {
+                const ready = await probeStream(key);
+                if (ready) {
+                    playStream(key);
+                } else {
+                    startRetry(key);
+                }
+            }, 3000);
+        }
+
+        // Auto-load from URL: ?key=mystream
+        const params = new URLSearchParams(window.location.search);
+        const keyParam = params.get('key');
+        if (keyParam) {
+            document.getElementById('streamKey').value = keyParam;
+            loadStream();
+        }
+
+        // Handle player errors by retrying
+        player.on('error', () => {
+            if (currentKey) startRetry(currentKey);
+        });
+    </script>
+</body>
+</html>
