@@ -1,0 +1,45 @@
+[DEFAULT]
+# Ban for 1 hour after 5 failures in 10 minutes
+bantime = 3600
+findtime = 600
+maxretry = 5
+backend = systemd
+banaction = ufw
+
+[sshd]
+enabled = true
+port = ssh
+filter = sshd
+logpath = /var/log/auth.log
+maxretry = 3
+
+[nginx-auth]
+enabled = true
+port = http,https,8080,8090
+filter = nginx-auth
+logpath = /var/log/nginx/access.log
+maxretry = 5
+findtime = 60
+
+[nginx-botsearch]
+enabled = true
+port = http,https
+filter = nginx-botsearch
+logpath = /var/log/nginx/access.log
+maxretry = 2
+findtime = 60
+
+[nginx-noscript]
+enabled = true
+port = http,https
+filter = nginx-noscript
+logpath = /var/log/nginx/access.log
+maxretry = 6
+
+[nginx-req-limit]
+enabled = true
+port = http,https,8080,8090
+filter = nginx-limit-req
+logpath = /var/log/nginx/error.log
+maxretry = 10
+findtime = 60
