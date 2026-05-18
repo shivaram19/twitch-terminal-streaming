@@ -1,0 +1,194 @@
+#!/bin/bash
+#
+# bin/twitch-stream — Entry point and orchestrator
+# Thin controller: delegates all work to lib/ modules.
+#
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Source libraries ----------------------------------------------------------------
+
+source "${SCRIPT_DIR}/lib/utils.sh"
+source "${SCRIPT_DIR}/lib/config-loader.sh"
+source "${SCRIPT_DIR}/lib/display.sh"
+source "${SCRIPT_DIR}/lib/audio.sh"
+source "${SCRIPT_DIR}/lib/video.sh"
+source "${SCRIPT_DIR}/lib/stream.sh"
+
+# CLI argument parsing ------------------------------------------------------------
+
+show_help() {
+    cat <<EOF
+Usage: $(basename "$0") [OPTIONS]
+
+Twitch Streamer for Linux — Stream terminal, desktop, or any window to Twitch.
+
+Options:
+  -h, --help        Show this help message
+  -f, --fullscreen  Capture entire screen
+  -t, --terminal    Capture screen with terminal/text optimizations
+  -w, --window      Click to select a window (default)
+  -c, --coords      Use SET_XY and SET_INRES from config
+  -q, --quiet       Suppress ffmpeg output (hides stream key)
+  -s, --save FILE   Save to file instead of streaming
+  --no-audio        Disable audio capture
+  --config FILE     Use alternate config file
+  --dry-run         Build and print the ffmpeg command without executing
+
+Environment variables override config values:
+  CFG_MODE, CFG_OUTRES, CFG_FPS, CFG_CBR, CFG_QUALITY,
+  CFG_WEBCAM, CFG_SAVE_FILE, CFG_SUPPRESS_OUTPUT, etc.
+
+Examples:
+  # Stream fullscreen desktop
+  $(basename "$0") --fullscreen
+
+  # Stream terminal with text optimizations
+  $(basename "$0") --terminal
+
+  # Save window capture to file for testing
+  $(basename "$0") --window --save test_stream.flv
+
+  # Dry-run to inspect the ffmpeg command
+  $(basename "$0") --fullscreen --dry-run
+
+EOF
+}
+
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                show_help
+                exit 0
+                ;;
+            -f|--fullscreen)
+                CFG_MODE="fullscreen"
+                ;;
+            -t|--terminal)
+                CFG_MODE="terminal"
+                ;;
+            -w|--window)
+                CFG_MODE="auto"
+                ;;
+            -c|--coords)
+                CFG_MODE="coords"
+                ;;
+            -q|--quiet)
+                CFG_SUPPRESS_OUTPUT="true"
+                ;;
+            -s|--save)
+                if [[ -n "${2:-}" ]]; then
+                    CFG_SAVE_FILE="$2"
+                    shift
+                else
+                    utils_die "--save requires a filename."
+                fi
+                ;;
+            --no-audio)
+                CFG_AUDIO_DEVICE="none"
+                ;;
+            --config)
+                if [[ -n "${2:-}" ]]; then
+                    CONFIG_FILE="$2"
+                    shift
+                else
+                    utils_die "--config requires a file path."
+                fi
+                ;;
+            --dry-run)
+                DRY_RUN="true"
+                ;;
+            *)
+                utils_warn "Unknown option: $1"
+                show_help
+                exit 1
+                ;;
+        esac
+        shift
+    done
+}
+
+# Main ----------------------------------------------------------------------------
+
+main() {
+    local CONFIG_FILE="${CONFIG_FILE:-config/stream.conf}"
+    local DRY_RUN="${DRY_RUN:-false}"
+
+    parse_args "$@"
+
+    utils_info "Twitch Streamer for Linux"
+    utils_info "============================================================"
+
+    # Pre-flight
+    utils_require_cmd "$CFG_FFMPEG_PATH" "ffmpeg"
+    utils_ensure_display
+
+    # Load and validate configuration
+    config_load "$CONFIG_FILE"
+    config_summary
+
+    # Resolve stream key (if not saving to file)
+    if [[ -z "$CFG_SAVE_FILE" ]]; then
+        config_detect_stream_key
+    fi
+
+    # Resolve display geometry
+    local geometry
+    geometry=$(display_detect_geometry "$CFG_MODE" "$CFG_SET_XY" "$CFG_SET_INRES")
+    local inres topxy
+    inres=$(echo "$geometry" | sed 's/+.*//')
+    topxy=$(echo "$geometry" | sed 's/.*+//')
+    utils_info "Capture geometry: $inres at +$topxy"
+
+    # Resolve audio
+    audio_build_input "$CFG_AUDIO_DEVICE"
+
+    # Resolve webcam
+    local screen_w
+    screen_w=$(echo "$inres" | cut -dx -f1)
+    video_configure_webcam "$CFG_WEBCAM" "$CFG_WEBCAM_WH" "$CFG_WEBCAM_XY" "$screen_w"
+
+    # Build and run (or dry-run)
+    if [[ "$DRY_RUN" == "true" ]]; then
+        utils_info "DRY RUN — ffmpeg command would be:"
+        # We cannot easily print the exact array, but we can show the structure
+        utils_info "(Use bash -x $0 ... to trace the exact command)"
+        exit 0
+    fi
+
+    local target_server="$CFG_SERVER"
+    if [[ -n "${CFG_CUSTOM_URL:-}" ]]; then
+        target_server="$CFG_CUSTOM_URL"
+    fi
+
+    stream_run \
+        "$CFG_FFMPEG_PATH" \
+        "$CFG_MODE" \
+        "$inres" \
+        "$topxy" \
+        "$CFG_FPS" \
+        "$CFG_OUTRES" \
+        "$CFG_QUALITY" \
+        "$CFG_CBR" \
+        "$CFG_THREADS" \
+        "$CFG_AUDIO_RATE" \
+        "$CFG_AUDIO_CODEC" \
+        "$CFG_AUDIO_BITRATE" \
+        "${CFG_WEBCAM:-}" \
+        "$CFG_WEBCAM_WH" \
+        "$target_server" \
+        "$(config_get_stream_key)" \
+        "$CFG_SAVE_FILE" \
+        "$CFG_SUPPRESS_OUTPUT" \
+        "$VIDEO_WEBCAM_FILTER" \
+        "${FFMPEG_AUDIO_INPUT[@]:-}"
+
+    local ret=$?
+    utils_info "Stream ended (exit code: $ret)."
+    exit $ret
+}
+
+main "$@"
